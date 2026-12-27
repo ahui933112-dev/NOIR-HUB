@@ -87,6 +87,34 @@ for _, name in ipairs({
     table.insert(IslandNames, name)
 end
 
+-- เกาะเพิ่มเติม (พิกัดจากคู่มือแมพบนเว็บ ปี 2026 และก่อนหน้า)
+for _, e in ipairs({
+    { "Atlantis (ใต้น้ำ)", Vector3.new(-4300,-580,1800) },
+    { "Boreal Pines", Vector3.new(21400,135,4123) },
+    { "Castaway Cliffs", Vector3.new(690,135,-1693) },
+    { "Cursed Isle (เฉพาะช่วง)", Vector3.new(1860,135,1210) },
+    { "Drylands (ทะเลทราย)", Vector3.new(-6200,180,-1500) },
+    { "Everturn Forest", Vector3.new(2365,130,-2330) },
+    { "Grand Reef", Vector3.new(-3530,130,550) },
+    { "Lost Jungle", Vector3.new(-2680,154,-2078) },
+    { "Mariana's Veil", Vector3.new(-1500,125,530) },
+    { "Northern Expedition", Vector3.new(20000,133,5300) },
+    { "Scoria Reach", Vector3.new(-4781,138,-1378) },
+    { "The Deep (ใต้น้ำ)", Vector3.new(-194,130,-4669) },
+    { "Tidefall", Vector3.new(3223,130,850) },
+    { "Trade Plaza", Vector3.new(535,82,775) },
+    { "Treasure Island", Vector3.new(8582,175,-17304) },
+    { "Wrath of Olympus (ใต้น้ำ)", Vector3.new(-4265,-1117,1825) },
+    { "The Arch", Vector3.new(1100,130,-1250) },
+    { "Harvesters Spike", Vector3.new(-1260,135,1550) },
+    { "Birch Cay", Vector3.new(1650,130,-2350) },
+    { "Haddock Rock", Vector3.new(-500,125,-505) },
+    { "Earmark Island", Vector3.new(1200,130,530) },
+}) do
+    IslandData[e[1]] = { pos = e[2] }
+    table.insert(IslandNames, e[1])
+end
+
 local RarityList = { "Trash", "Common", "Uncommon", "Unusual", "Rare", "Legendary", "Mythical", "Exotic", "Secret" }
 
 local function teleportTo(entry)
@@ -510,6 +538,15 @@ end
 -- ============================================================
 local Flexozy
 
+local extra = { freeze = false, esp = false, fov = 70, fly = false, flySpeed = 60, gravity = nil, zoom = nil }
+
+local function clearEsp()
+    for _, p in ipairs(Players:GetPlayers()) do
+        local hl = p.Character and p.Character:FindFirstChild("NOIR_ESP")
+        if hl then hl:Destroy() end
+    end
+end
+
 local function buildFischUI(W)
     loadSpots()
 
@@ -572,6 +609,105 @@ local function buildFischUI(W)
     local Visual = PlayerTab:Group("การแสดงผล")
     Visual:Toggle({ Title = "สว่างชัดทั้งแมพ (Fullbright)", Default = false, Flag = "FISCH_FULLBRIGHT", Callback = function(v) State.Fullbright = v end })
     Visual:Button({ Title = "ลดเงาและเอฟเฟกต์ (Boost FPS)", Desc = "ปิดเงา อนุภาค และหมอก เพื่อเพิ่มเฟรมเรต", Callback = function() applyBoostFPS() end })
+
+    -- ── แท็บอื่นๆ ──
+    local MiscTab = W:Tab({ Title = "อื่นๆ", Icon = Flexozy.Icons.Zap, Subtitle = "ฟังก์ชันเสริม" })
+    local Extra = MiscTab:Group("ตัวละครและกล้อง")
+    Extra:Toggle({ Title = "ยืนนิ่งกับที่ (Freeze)", Desc = "กันตัวไหลหรือโดนชนตอนตกปลา", Default = false, Callback = function(v)
+        extra.freeze = v
+        local hrp = LP.Character and LP.Character:FindFirstChild("HumanoidRootPart")
+        if hrp and not v then hrp.Anchored = false end
+    end })
+    Extra:Slider({ Title = "มุมมองกล้อง (FOV)", Min = 70, Max = 120, Step = 1, Default = 70, Percent = false, Flag = "NOIR_FOV", Callback = function(v)
+        extra.fov = tonumber(v) or 70
+        if Workspace.CurrentCamera then Workspace.CurrentCamera.FieldOfView = extra.fov end
+    end })
+    Extra:Toggle({ Title = "มองเห็นผู้เล่น (ESP)", Default = false, Flag = "NOIR_ESP", Callback = function(v)
+        extra.esp = v
+        if not v then clearEsp() end
+    end })
+
+    local function otherNames()
+        local t = {}
+        for _, p in ipairs(Players:GetPlayers()) do
+            if p ~= LP then table.insert(t, p.Name) end
+        end
+        return t
+    end
+    local Friends = MiscTab:Group("ผู้เล่นและเซิร์ฟเวอร์")
+    local target = nil
+    local list = Friends:Dropdown({ Title = "เลือกผู้เล่น", Options = otherNames(), Callback = function(v) if type(v) == "string" then target = v end end })
+    Friends:Button({ Title = "รีเฟรชรายชื่อ", Callback = function() list.Refresh(otherNames(), true) end })
+    Friends:Button({ Title = "วาร์ปไปหาผู้เล่น", Callback = function()
+        local p = target and Players:FindFirstChild(target)
+        local there = p and p.Character and p.Character:FindFirstChild("HumanoidRootPart")
+        if not there then return notify("ไม่พบตัวละครของผู้เล่นนี้") end
+        teleportTo({ pos = there.Position })
+    end })
+    Friends:Button({ Title = "เข้าเกมใหม่ (Rejoin)", Callback = function()
+        game:GetService("TeleportService"):Teleport(game.PlaceId, LP)
+    end })
+
+    local Char = MiscTab:Group("ตัวละครเพิ่มเติม")
+    Char:Toggle({ Title = "บิน (Fly)", Desc = "เดินไปทางที่มอง เงยกล้องเพื่อขึ้น ก้มเพื่อลง", Default = false, Callback = function(v)
+        extra.fly = v
+    end })
+    Char:Slider({ Title = "ความเร็วบิน", Min = 20, Max = 200, Step = 5, Default = 60, Percent = false, Flag = "NOIR_FLYSPEED", Callback = function(v) extra.flySpeed = tonumber(v) or 60 end })
+    Char:Toggle({ Title = "แรงโน้มถ่วงต่ำ", Default = false, Callback = function(v)
+        if v and not extra.gravity then
+            extra.gravity = Workspace.Gravity
+            Workspace.Gravity = 60
+        elseif not v and extra.gravity then
+            Workspace.Gravity = extra.gravity
+            extra.gravity = nil
+        end
+    end })
+    Char:Toggle({ Title = "ซูมกล้องได้ไกล", Default = false, Callback = function(v)
+        if v and not extra.zoom then
+            extra.zoom = LP.CameraMaxZoomDistance
+            LP.CameraMaxZoomDistance = 1000
+        elseif not v and extra.zoom then
+            LP.CameraMaxZoomDistance = extra.zoom
+            extra.zoom = nil
+        end
+    end })
+    Char:Button({ Title = "รีเซ็ตตัวละคร", Desc = "ใช้ตอนตัวติดหรือค้าง", Callback = function()
+        local hum = LP.Character and LP.Character:FindFirstChildOfClass("Humanoid")
+        if hum then hum.Health = 0 end
+    end })
+
+    table.insert(conns, RunService.Heartbeat:Connect(function()
+        if not extra.fly then return end
+        local char, cam = LP.Character, Workspace.CurrentCamera
+        local hrp = char and char:FindFirstChild("HumanoidRootPart")
+        local hum = char and char:FindFirstChildOfClass("Humanoid")
+        if not (hrp and hum and cam) then return end
+        local move = hum.MoveDirection
+        local flat = cam.CFrame.LookVector * Vector3.new(1, 0, 1)
+        local climb = 0
+        if flat.Magnitude > 0.01 then climb = cam.CFrame.LookVector.Y * move:Dot(flat.Unit) end
+        hrp.AssemblyLinearVelocity = (move + Vector3.new(0, climb, 0)) * extra.flySpeed
+    end))
+
+    local nextEsp = 0
+    table.insert(conns, RunService.Heartbeat:Connect(function()
+        local hrp = LP.Character and LP.Character:FindFirstChild("HumanoidRootPart")
+        if extra.freeze and hrp then hrp.Anchored = true end
+        if extra.fov ~= 70 and Workspace.CurrentCamera then Workspace.CurrentCamera.FieldOfView = extra.fov end
+        if not extra.esp or os.clock() < nextEsp then return end
+        nextEsp = os.clock() + 1
+        for _, p in ipairs(Players:GetPlayers()) do
+            local char = p ~= LP and p.Character
+            if char and not char:FindFirstChild("NOIR_ESP") then
+                local hl = Instance.new("Highlight")
+                hl.Name = "NOIR_ESP"
+                hl.FillTransparency = 0.7
+                hl.OutlineColor = Color3.new(1, 1, 1)
+                hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+                hl.Parent = char
+            end
+        end
+    end))
 end
 
 Flexozy = (function()
@@ -3301,6 +3437,14 @@ local function onWindowUnload()
     runToken = nil
     for _, c in ipairs(conns) do pcall(function() c:Disconnect() end) end
     table.clear(conns)
+    local hrp = LP.Character and LP.Character:FindFirstChild("HumanoidRootPart")
+    if hrp and extra.freeze then hrp.Anchored = false end
+    if extra.fov ~= 70 and Workspace.CurrentCamera then Workspace.CurrentCamera.FieldOfView = 70 end
+    if extra.gravity then Workspace.Gravity = extra.gravity end
+    if extra.zoom then LP.CameraMaxZoomDistance = extra.zoom end
+    extra.gravity, extra.zoom, extra.fly = nil, nil, false
+    extra.freeze, extra.esp, extra.fov = false, false, 70
+    clearEsp()
     destroyWaterPlatform()
     State.AutoFish, State.AutoCast, State.AutoShake = false, false, false
     State.AutoReel, State.AutoEquipRod, State.AutoSell = false, false, false
