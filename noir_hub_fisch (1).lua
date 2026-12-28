@@ -538,7 +538,7 @@ end
 -- ============================================================
 local Flexozy
 
-local extra = { freeze = false, esp = false, fov = 70, fly = false, flySpeed = 60, gravity = nil, zoom = nil, breathe = false, lava = false, lavaParts = {} }
+local extra = { freeze = false, esp = false, fov = 70, fly = false, flySpeed = 60, gravity = nil, zoom = nil, barSpeed = 2000, breathe = false, lava = false, lavaParts = {} }
 
 local function clearEsp()
     for _, p in ipairs(Players:GetPlayers()) do
@@ -584,10 +584,8 @@ local function buildFischUI(W)
         if v and not spot then notify("ยังไม่พบตัวละคร ปิดแล้วเปิดใหม่") end
     end })
     More:Toggle({ Title = "โยนเบ็ดต่อทันที", Desc = "ลดเวลารอหลังโยนเบ็ด ใช้คู่กับ Auto Fish", Default = false, Callback = function(v) State.FastCast = v end })
-    More:Button({ Title = "เก็บข้อมูลหลอดดึงปลา", Desc = "กดแล้วตกปลา 1 ครั้ง ค่าจะถูกคัดลอก", Callback = function()
-        extra.dump = true
-        notify("รอปลากินเบ็ด")
-    end })
+    More:Toggle({ Title = "หลอดไว", Desc = "เร่งความเร็วหลอดดึงปลา", Default = false, Callback = function(v) extra.fastBar = v end })
+    More:Slider({ Title = "ความเร็วหลอด (%)", Min = 100, Max = 2000, Step = 50, Default = 2000, Percent = false, Flag = "NOIR_BARSPEED", Callback = function(v) extra.barSpeed = tonumber(v) or 2000 end })
     More:Button({ Title = "ดูสถิติรอบนี้", Callback = function()
         notify(string.format("ปลากินเบ็ด %d ครั้ง ใน %d นาที", bites, math.floor((os.clock() - started) / 60)))
     end })
@@ -606,19 +604,12 @@ local function buildFischUI(W)
                 reelSince, handled = os.clock(), nil
                 bites = bites + 1
             end
-            if extra.dump and os.clock() - reelSince > 0.5 then
-                extra.dump = false
-                local ok, text = pcall(function()
+            -- ตั้งค่าซ้ำทุกเฟรม เผื่อเกมคำนวณค่าใหม่ระหว่างดึง
+            if extra.fastBar then
+                pcall(function()
                     local rc = require(RS.client.legacyControllers:FindFirstChild("ReelController"))
-                    local out = {}
-                    for k, v in pairs(rc.ActiveReel) do
-                        table.insert(out, tostring(k) .. " = " .. tostring(v))
-                    end
-                    return table.concat(out, "\n")
+                    rc.ActiveReel.progressefficiency = 1 + extra.barSpeed / 100
                 end)
-                print("[NOIR reel]\n" .. tostring(text))
-                if ok and setclipboard then setclipboard(text) end
-                notify(ok and "เก็บข้อมูลแล้ว ดูในคลิปบอร์ดหรือ F9" or "อ่านข้อมูลหลอดไม่ได้ ดู F9")
             end
 
             -- สั่งจบครั้งเดียว ถ้าเกมไม่รับ ให้ Auto Fish ดึงต่อตามปกติ
@@ -3594,7 +3585,8 @@ local function onWindowUnload()
     if extra.zoom then LP.CameraMaxZoomDistance = extra.zoom end
     extra.gravity, extra.zoom, extra.fly = nil, nil, false
     extra.breathe, extra.lava = false, false
-    extra.instant, extra.unstuck = false, false
+    extra.instant, extra.unstuck, extra.fastBar = false, false, false
+    State.FastCast = false
     restoreLava()
     local char = LP.Character
     for _, d in ipairs(char and char:GetDescendants() or {}) do
