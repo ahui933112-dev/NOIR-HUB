@@ -538,13 +538,20 @@ end
 -- ============================================================
 local Flexozy
 
-local extra = { freeze = false, esp = false, fov = 70, fly = false, flySpeed = 60, gravity = nil, zoom = nil }
+local extra = { freeze = false, esp = false, fov = 70, fly = false, flySpeed = 60, gravity = nil, zoom = nil, breathe = false, lava = false, lavaParts = {} }
 
 local function clearEsp()
     for _, p in ipairs(Players:GetPlayers()) do
         local hl = p.Character and p.Character:FindFirstChild("NOIR_ESP")
         if hl then hl:Destroy() end
     end
+end
+
+local function restoreLava()
+    for part in pairs(extra.lavaParts) do
+        if part.Parent then part.CanTouch = true end
+    end
+    table.clear(extra.lavaParts)
 end
 
 local function buildFischUI(W)
@@ -562,6 +569,61 @@ local function buildFischUI(W)
         end,
     })
     Farm:Slider({ Title = "พลังการเหวี่ยงเบ็ด", Min = 20, Max = 100, Step = 1, Default = 100, Suffix = "%", Percent = false, Flag = "FISCH_CAST_POWER", Callback = function(v) State.CastPower = tonumber(v) or 100 end })
+
+    local More = FarmTab:Group("ตกปลาเพิ่มเติม")
+    local spot, bites, started = nil, 0, os.clock()
+    local reelSince, handled, lastBite = nil, nil, os.clock()
+    More:Toggle({ Title = "ดึงปลาทันที", Desc = "ปลากินเบ็ดแล้วดึงขึ้นเลย ไม่ต้องรอแถบ", Default = false, Callback = function(v) extra.instant = v end })
+    More:Toggle({ Title = "แก้เบ็ดค้าง", Desc = "ไม่มีปลากินเกิน 45 วิ จะเก็บเบ็ดแล้วเริ่มใหม่", Default = false, Callback = function(v)
+        extra.unstuck = v
+        lastBite = os.clock()
+    end })
+    More:Toggle({ Title = "ล็อกจุดตกปลา", Desc = "จำจุดตอนเปิด หลุดไปไกลจะพากลับ", Default = false, Callback = function(v)
+        local hrp = LP.Character and LP.Character:FindFirstChild("HumanoidRootPart")
+        spot = v and hrp and hrp.CFrame or nil
+        if v and not spot then notify("ยังไม่พบตัวละคร ปิดแล้วเปิดใหม่") end
+    end })
+    More:Button({ Title = "ดูสถิติรอบนี้", Callback = function()
+        notify(string.format("ปลากินเบ็ด %d ครั้ง ใน %d นาที", bites, math.floor((os.clock() - started) / 60)))
+    end })
+
+    table.insert(conns, RunService.Heartbeat:Connect(function()
+        local char = LP.Character
+        local hrp = char and char:FindFirstChild("HumanoidRootPart")
+        if spot and hrp and (hrp.Position - spot.Position).Magnitude > 8 then hrp.CFrame = spot end
+
+        if extra.instant then handleShake() end
+
+        local reeling = PlayerGui:FindFirstChild("reel") ~= nil
+        if reeling then
+            lastBite = os.clock()
+            if not reelSince then
+                reelSince, handled = os.clock(), nil
+                bites = bites + 1
+            end
+            -- สั่งทันทีที่แถบโผล่ และลองซ้ำถ้าเกมยังไม่พร้อม
+            if extra.instant and os.clock() >= (handled or 0) then
+                handled = os.clock() + 0.15
+                local ended = pcall(function()
+                    local rc = require(RS.client.legacyControllers:FindFirstChild("ReelController"))
+                    rc.ActiveReel:EndMinigame(true)
+                end)
+                if not ended then
+                    local events = RS:FindFirstChild("events")
+                    local remote = events and (events:FindFirstChild("reelfinished") or events:FindFirstChild("reelfinished "))
+                    if remote then remote:FireServer(100, false) else notify("ข้ามมินิเกมไม่ได้ในเกมเวอร์ชันนี้") end
+                end
+            end
+        else
+            reelSince = nil
+        end
+
+        if extra.unstuck and State.AutoFish and os.clock() - lastBite > 45 then
+            lastBite = os.clock()
+            local hum = char and char:FindFirstChildOfClass("Humanoid")
+            if hum then hum:UnequipTools() end
+        end
+    end))
 
     local Sell = FarmTab:Group("ขายปลาอัตโนมัติ")
     Sell:Toggle({ Title = "ขายปลาอัตโนมัติตามเวลา (Auto Sell)", Desc = "ขายปลาตามระดับที่เลือกทุกช่วงเวลาที่ตั้งไว้", Default = false, Flag = "FISCH_AUTO_SELL", Callback = function(v) State.AutoSell = v end })
@@ -688,6 +750,80 @@ local function buildFischUI(W)
         if flat.Magnitude > 0.01 then climb = cam.CFrame.LookVector.Y * move:Dot(flat.Unit) end
         hrp.AssemblyLinearVelocity = (move + Vector3.new(0, climb, 0)) * extra.flySpeed
     end))
+
+    local Safe = MiscTab:Group("เอาชีวิตรอด")
+    local disabled, hazardScripts = {}, { "oxygen", "gas", "temperature" }
+    local function scanSafe()
+        if not (extra.breathe and LP.Character) then return end
+        for _, d in ipairs(LP.Character:GetDescendants()) do
+            if d:IsA("LocalScript") and not d.Disabled then
+                local name = d.Name:lower()
+                for _, key in ipairs(hazardScripts) do
+                    if name:find(key, 1, true) then
+                        d.Disabled = true
+                        disabled[d] = true
+                        break
+                    end
+                end
+            end
+        end
+    end
+    Safe:Toggle({ Title = "หายใจใต้น้ำ / กันแก๊ส-อุณหภูมิ", Default = false, Callback = function(v)
+        extra.breathe = v
+        if v then
+            scanSafe()
+        else
+            for d in pairs(disabled) do if d.Parent then d.Disabled = false end end
+            table.clear(disabled)
+        end
+    end })
+
+    local function setLava(part)
+        local name = part.Name:lower()
+        if part:IsA("BasePart") and part.CanTouch and (name:find("lava") or name:find("magma")) then
+            part.CanTouch = false
+            extra.lavaParts[part] = true
+        end
+    end
+    Safe:Toggle({ Title = "กันลาวา", Default = false, Callback = function(v)
+        extra.lava = v
+        if v then
+            for _, d in ipairs(Workspace:GetDescendants()) do setLava(d) end
+        else
+            restoreLava()
+        end
+    end })
+    table.insert(conns, Workspace.DescendantAdded:Connect(function(d)
+        if extra.lava then setLava(d) end
+    end))
+    local nextSafe = 0
+    table.insert(conns, RunService.Heartbeat:Connect(function()
+        if os.clock() < nextSafe then return end
+        nextSafe = os.clock() + 1
+        scanSafe()
+    end))
+
+    local ShopTab = W:Tab({ Title = "Shop", Icon = Flexozy.Icons.Zap, Subtitle = "ซื้อเหยื่อและเบ็ด" })
+    local Shop = ShopTab:Group("ร้านค้า")
+    local goods = {
+        ["Bait Crate"] = "fish", ["Quality Bait Crate"] = "fish",
+        ["Plastic Rod"] = "Rod", ["Carbon Rod"] = "Rod", ["Fast Rod"] = "Rod",
+        ["Lucky Rod"] = "Rod", ["Long Rod"] = "Rod", ["Magnet Rod"] = "Rod",
+    }
+    local names = {}
+    for name in pairs(goods) do table.insert(names, name) end
+    table.sort(names)
+    local item, amount = nil, 1
+    Shop:Dropdown({ Title = "เลือกสินค้า", Options = names, Callback = function(v) if goods[v] then item = v end end })
+    Shop:Slider({ Title = "จำนวน (ใช้กับลังเหยื่อ)", Min = 1, Max = 50, Step = 1, Default = 1, Percent = false, Callback = function(v) amount = tonumber(v) or 1 end })
+    Shop:Button({ Title = "ซื้อ", Desc = "ใช้เงินจริงในเกม", Callback = function()
+        if not item then return notify("เลือกสินค้าก่อน") end
+        local events = game:GetService("ReplicatedStorage"):FindFirstChild("events")
+        local remote = events and events:FindFirstChild("purchase")
+        if not remote then return notify("ไม่พบระบบซื้อ เกมอาจอัปเดตแล้ว") end
+        remote:FireServer(item, goods[item], nil, goods[item] == "Rod" and 1 or amount)
+        notify("ส่งคำสั่งซื้อ " .. item .. " แล้ว เช็กกระเป๋าอีกที")
+    end })
 
     local nextEsp = 0
     table.insert(conns, RunService.Heartbeat:Connect(function()
@@ -3443,6 +3579,14 @@ local function onWindowUnload()
     if extra.gravity then Workspace.Gravity = extra.gravity end
     if extra.zoom then LP.CameraMaxZoomDistance = extra.zoom end
     extra.gravity, extra.zoom, extra.fly = nil, nil, false
+    extra.breathe, extra.lava = false, false
+    extra.instant, extra.unstuck = false, false
+    restoreLava()
+    local char = LP.Character
+    for _, d in ipairs(char and char:GetDescendants() or {}) do
+        local n = d.Name:lower()
+        if d:IsA("LocalScript") and (n:find("oxygen") or n:find("gas") or n:find("temperature")) then d.Disabled = false end
+    end
     extra.freeze, extra.esp, extra.fov = false, false, 70
     clearEsp()
     destroyWaterPlatform()
