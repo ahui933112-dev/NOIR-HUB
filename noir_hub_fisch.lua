@@ -4068,6 +4068,7 @@ do
     end)
   end
 end
+currentLanguage = "ไทย" -- NOIR HUB ใช้ภาษาไทยเสมอ
 local activeLocaleMap = i18nTable[languageCodes[currentLanguage] or ""]
 local function translate(text)
   return activeLocaleMap and type(text) == "string" and activeLocaleMap[text] or text
@@ -4879,6 +4880,19 @@ do
   noir:AddToggle("NoirFastBar", { Title = "หลอดไว", Description = "เร่งความเร็วหลอดดึงปลา", Icon = "zap" })
   noir:AddSlider("NoirBarSpeed", { Title = "ความเร็วหลอด", Icon = "zap", Min = 100, Max = 2000, Default = 300, Suffix = " %" })
   noir:AddToggle("NoirBreathe", { Title = "หายใจใต้น้ำ", Icon = "eye" })
+  noir:AddButton({ Title = "ตรวจระบบออกซิเจน", Description = "คัดลอกรายชื่อสคริปต์ในตัวละคร", Icon = "eye", Callback = function()
+    local out = {}
+    for _, d in ipairs(localPlayer.Character and localPlayer.Character:GetDescendants() or {}) do
+      local n = d.Name:lower()
+      if d:IsA("LuaSourceContainer") or n:find("oxygen") or n:find("air") then
+        table.insert(out, d:GetFullName() .. " [" .. d.ClassName .. "]" .. (d:IsA("BaseScript") and (" เปิด=" .. tostring(d.Enabled)) or ""))
+      end
+    end
+    local text = table.concat(out, "\n")
+    print("[NOIR oxygen]\n" .. text)
+    if setclipboard then setclipboard(text) end
+    notify("NOIR HUB", "คัดลอกแล้ว " .. #out .. " รายการ", "Success", 5)
+  end })
   local off, nextScan = {}, 0
   trackConn(RunService.Heartbeat:Connect(function()
     local reel = options.NoirFastBar.Value and isRunning and getActiveReel()
@@ -4889,13 +4903,13 @@ do
       if os.clock() < nextScan then return end
       nextScan = os.clock() + 1
       for _, d in ipairs(char:GetDescendants()) do
-        if d:IsA("LocalScript") and not d.Disabled then
+        if d:IsA("BaseScript") and d.Enabled then
           local n = d.Name:lower()
-          if n:find("oxygen") then d.Disabled = true; off[d] = true end
+          if n:find("oxygen") then d.Enabled = false; off[d] = true end
         end
       end
     elseif next(off) then
-      for d in pairs(off) do if d.Parent then d.Disabled = false end end
+      for d in pairs(off) do if d.Parent then d.Enabled = true end end
       table.clear(off)
     end
   end))
