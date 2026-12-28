@@ -310,7 +310,7 @@ local function handleCast()
                 local mock = { UserInputType = Enum.UserInputType.MouseButton1, KeyCode = Enum.KeyCode.Unknown }
                 if began[1] and began[1].Function then
                     task.spawn(began[1].Function, mock)
-                    task.wait(math.clamp((State.CastPower / 100) * 0.55, 0.25, 0.6))
+                    task.wait(math.clamp((State.CastPower / 100) * 0.55, 0.25, 0.6))  -- เวลากดค้างชาร์จเบ็ด
                     if ended[1] and ended[1].Function then
                         task.spawn(ended[1].Function, mock)
                     end
@@ -333,7 +333,7 @@ local function handleCast()
             end)
         end
 
-        task.wait(2.2)
+        task.wait(State.FastCast and 0.6 or 2.2)
         State.CastDebounce = false
     end)
 end
@@ -583,6 +583,11 @@ local function buildFischUI(W)
         spot = v and hrp and hrp.CFrame or nil
         if v and not spot then notify("ยังไม่พบตัวละคร ปิดแล้วเปิดใหม่") end
     end })
+    More:Toggle({ Title = "โยนเบ็ดต่อทันที", Desc = "ลดเวลารอหลังโยนเบ็ด ใช้คู่กับ Auto Fish", Default = false, Callback = function(v) State.FastCast = v end })
+    More:Button({ Title = "เก็บข้อมูลหลอดดึงปลา", Desc = "กดแล้วตกปลา 1 ครั้ง ค่าจะถูกคัดลอก", Callback = function()
+        extra.dump = true
+        notify("รอปลากินเบ็ด")
+    end })
     More:Button({ Title = "ดูสถิติรอบนี้", Callback = function()
         notify(string.format("ปลากินเบ็ด %d ครั้ง ใน %d นาที", bites, math.floor((os.clock() - started) / 60)))
     end })
@@ -601,6 +606,21 @@ local function buildFischUI(W)
                 reelSince, handled = os.clock(), nil
                 bites = bites + 1
             end
+            if extra.dump and os.clock() - reelSince > 0.5 then
+                extra.dump = false
+                local ok, text = pcall(function()
+                    local rc = require(RS.client.legacyControllers:FindFirstChild("ReelController"))
+                    local out = {}
+                    for k, v in pairs(rc.ActiveReel) do
+                        table.insert(out, tostring(k) .. " = " .. tostring(v))
+                    end
+                    return table.concat(out, "\n")
+                end)
+                print("[NOIR reel]\n" .. tostring(text))
+                if ok and setclipboard then setclipboard(text) end
+                notify(ok and "เก็บข้อมูลแล้ว ดูในคลิปบอร์ดหรือ F9" or "อ่านข้อมูลหลอดไม่ได้ ดู F9")
+            end
+
             -- สั่งจบครั้งเดียว ถ้าเกมไม่รับ ให้ Auto Fish ดึงต่อตามปกติ
             if extra.instant and not handled and os.clock() - reelSince > 1 then
                 handled = true
