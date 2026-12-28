@@ -1072,6 +1072,9 @@ local S = {
 	antiAfk = true, tpPlatform = true,
 	hookUrl = "", hookCatch = false, hookStats = false, hookMinutes = 10,
 	fpsBoost = false,
+	instantReel = false, instantDelay = 1, legitCast = false, quickRecast = false,
+	shakeMs = 50, shakeClick = false, lockSpot = false, autoZone = false, zoneName = "",
+	stopAt = 0, sellAt = 0,
 }
 
 local catches = 0
@@ -1176,13 +1179,14 @@ local function resetRod()
 end
 
 local casting, lastCast, lastActivity, castWarned = false, 0, tick(), false
+local reelModule, reelTried
 
 local function castOnce()
 	local rod, hum = equippedRod(), getHum()
 	if casting or not rod or not hum or hum.Health <= 0 then return end
 	if hum:GetState() == Enum.HumanoidStateType.Swimming then return end
 	if LP:GetAttribute("BlockCast") or LP:GetAttribute("RodEquipInProgress") or rod:GetAttribute("BlockCast") then return end
-	if isFishing(rod) or reelGui() or shakeGui() then return end
+	if isFishing(rod) or reelGui() or shakeGui() or (reelModule and reelModule.ActiveReel) then return end
 	local state = rod.values:FindFirstChild("state")
 	if state and rodState and rodState.Casting and state.Value >= rodState.Casting then return end
 
@@ -1224,8 +1228,12 @@ local function doShake()
 		return
 	end
 	lastActivity = tick()
-	if tick() - lastShake < 0.05 then return end
+	if tick() - lastShake < S.shakeMs / 1000 then return end
 	lastShake = tick()
+	if S.shakeClick and firesignal then
+		pcall(firesignal, button.MouseButton1Click)
+		return
+	end
 	local ok = pcall(function()
 		button.Selectable = true
 		GuiService.SelectedObject = button
@@ -1247,18 +1255,124 @@ local function setHold(down)
 	end)
 end
 
-local wasReeling = false
+local wasReeling, legitHolding = false, false
+
+-- ดึง object มินิเกมของเกมเอง: ReelController.ActiveReel (เห็นใน rodClient)
+local gcList, lastGc = {}, 0
+local reelEngine = "รอปลา"
+
+local function gcReel()
+	if not getgc or not reelGui() then
+		table.clear(gcList)
+		return nil
+	end
+	if #gcList == 0 and tick() - lastGc > 0.5 then
+		lastGc = tick()
+		for _, v in ipairs(getgc(true)) do
+			if type(v) == "table" and rawget(v, "fishPosition") ~= nil and rawget(v, "barPosition") ~= nil then
+				table.insert(gcList, {reel = v, first = v.fishPosition})
+			end
+		end
+	end
+	if #gcList == 1 then return gcList[1].reel end
+	for _, c in ipairs(gcList) do
+		if c.reel.fishPosition ~= c.first then return c.reel end
+	end
+end
+
+local function getReel()
+	if not reelTried then
+		reelTried = true
+		pcall(function()
+			reelModule = require(ReplicatedStorage.client.legacyControllers.ReelController)
+		end)
+	end
+	if type(reelModule) == "table" and type(reelModule.ActiveReel) == "table" then
+		return reelModule.ActiveReel, "Controller"
+	end
+	local r = gcReel()
+	if r then return r, "Memory" end
+end
+
+local function lockReel(r)
+	pcall(function()
+		local target = r.fishPosition
+		if target == nil then return end
+		r.barPosition = target
+		r.onbar = true
+		for k, v in pairs(r) do
+			if type(k) == "string" then
+				local key = k:lower()
+				if type(v) == "number" and key:find("bar") and key:find("vel") then
+					r[k] = 0
+				elseif type(v) == "boolean" and (key == "perfect" or key == "isperfect") then
+					r[k] = true
+				end
+			end
+		end
+	end)
+end
+
+local reelSeen = setmetatable({}, {__mode = "k"})
+local reelEnded = setmetatable({}, {__mode = "k"})
+local reelInfo = "ยังไม่เคยเจอ reel object"
+
+local function describeReel(r)
+	local out = {}
+	pcall(function()
+		for k, v in pairs(r) do
+			table.insert(out, tostring(k) .. " : " .. type(v) .. " = " .. tostring(v))
+		end
+		local meta = getmetatable(r)
+		local index = meta and rawget(meta, "__index")
+		if type(index) == "table" then
+			for k, v in pairs(index) do
+				table.insert(out, "method " .. tostring(k) .. " : " .. type(v))
+			end
+		end
+	end)
+	table.sort(out)
+	return table.concat(out, "\n")
+end
+
+local function reelObjectStep()
+	if not (S.autoReel or S.instantReel) then return false end
+	local r, engine = getReel()
+	if not r then return false end
+	wasReeling, lastActivity, reelEngine = true, tick(), engine
+	if not reelSeen[r] then
+		reelSeen[r] = tick()
+		reelInfo = describeReel(r)
+	end
+	if reelEnded[r] then return true end
+	lockReel(r)
+	if S.instantReel and r.ready ~= false and tick() - reelSeen[r] >= S.instantDelay then
+		reelEnded[r] = true
+		local ok, err = pcall(function() r:EndMinigame(true) end)
+		if not ok then
+			reelEnded[r] = nil
+			S.instantReel = false
+			notify("Instant Reel ใช้ไม่ได้กับเกมเวอร์ชันนี้")
+			warn("[NOIR HUB] EndMinigame", err)
+		end
+	end
+	return true
+end
 local function doReel(dt)
+	if reelObjectStep() then
+		if not legitHolding then setHold(false) end
+		return
+	end
 	local g = S.autoReel and reelGui()
 	local bar = g and g:FindFirstChild("bar")
 	local fish = bar and bar:FindFirstChild("fish")
 	local pbar = bar and bar:FindFirstChild("playerbar")
 	if not fish or not pbar then
-		setHold(false)
+		if not legitHolding then setHold(false) end
 		lastBarX = nil
 		return
 	end
-	wasReeling, lastActivity = true, tick()
+	wasReeling, lastActivity, reelEngine = true, tick(), "GUI สำรอง"
 	-- กดค้าง/ปล่อยตามตำแหน่งปลา (ใช้ได้แม้เกมเขียนทับตำแหน่งแถบ)
 	local barX = pbar.AbsolutePosition.X + pbar.AbsoluteSize.X / 2
 	local fishX = fish.AbsolutePosition.X + fish.AbsoluteSize.X / 2
@@ -1270,7 +1384,34 @@ local function doReel(dt)
 	end
 end
 
+------------------------------------------------------------ เหวี่ยงแบบกดค้าง
+local function legitCast()
+	local rod, root = equippedRod(), getRoot()
+	if casting or not rod or not root or isFishing(rod) or reelGui() or shakeGui() then return end
+	casting, legitHolding = true, true
+	lastCast, lastActivity = tick(), tick()
+	task.spawn(function()
+		pcall(function()
+			setHold(true)
+			local start = tick()
+			local goal = math.min(S.castPower / 100, 0.95)
+			while alive and tick() - start < 6 do
+				task.wait()
+				if root:FindFirstChild("thunderpower") and tick() - start > 0.4 then break end
+				local gauge = root:FindFirstChild("power")
+				local powerbar = gauge and gauge:FindFirstChild("powerbar")
+				local bar = powerbar and powerbar:FindFirstChild("bar")
+				if bar and tick() - start > 0.15 and bar.Size.Y.Scale >= goal then break end
+			end
+		end)
+		setHold(false)
+		legitHolding, casting = false, false
+		lastCast = tick()
+	end)
+end
+
 ------------------------------------------------------------ เทเลพอร์ต
+local spotCF
 local platform, savedCF
 
 local function removePlatform()
@@ -1287,6 +1428,7 @@ local function teleport(pos, name, noPlatform)
 		if not root then return end
 		root.AssemblyLinearVelocity = Vector3.new()
 		root.CFrame = CFrame.new(pos + Vector3.new(0, 5, 0))
+		if S.lockSpot then spotCF = root.CFrame end
 		if S.tpPlatform and not noPlatform then
 			platform = new("Part", {
 				Parent = workspace, Name = "NoirPlatform", Anchored = true,
@@ -1659,6 +1801,8 @@ local function probeReport()
 			end
 		end
 	end)
+	table.insert(out, "--- REEL OBJECT ---")
+	table.insert(out, reelInfo)
 	local text = table.concat(out, "\n")
 	if writefile then pcall(writefile, "noirhub_probe.txt", text) end
 	if setclipboard then pcall(setclipboard, text) end
@@ -1673,6 +1817,7 @@ bind(RunService.RenderStepped, function(dt)
 end)
 
 bind(RunService.Stepped, function()
+	reelObjectStep()
 	if S.noclip and getChar() then
 		for _, p in ipairs(getChar():GetDescendants()) do
 			if p:IsA("BasePart") and p.CanCollide then
@@ -1685,6 +1830,7 @@ end)
 
 local frozenRoot
 bind(RunService.Heartbeat, function()
+	reelObjectStep()
 	local hum = getHum()
 	if hum then
 		if S.walkOn then hum.WalkSpeed = S.walkSpeed end
@@ -1721,19 +1867,57 @@ bind(LP.Idled, function()
 	end
 end)
 
+local sessionStart, soldAtCatch = tick(), 0
+local basePerfect
+local stopFishing -- กำหนดในหน้า Fishing
+local visitedZones = setmetatable({}, {__mode = "k"})
+
+local function zoneStep()
+	local want = S.zoneName:lower()
+	if not S.autoZone or want == "" or reelGui() then return end
+	local z = workspace:FindFirstChild("zones")
+	z = z and z:FindFirstChild("fishing")
+	for _, part in ipairs(z and z:GetChildren() or {}) do
+		if part:IsA("BasePart") and part.Name:lower():find(want, 1, true) then
+			if not visitedZones[part] then
+				visitedZones[part] = true
+				local rod = equippedRod()
+				if rod and isFishing(rod) then resetRod() end
+				teleport(part.Position, part.Name)
+			end
+			return
+		end
+	end
+end
+
 task.spawn(function()
 	local lastSell, lastHook, lastEsp = tick(), tick(), 0
 	while alive do
 		task.wait(0.25)
 		local ok, err = pcall(function()
 			-- นับรอบที่ม้วนเสร็จ
-			if wasReeling and not reelGui() then
+			if wasReeling and not reelGui() and not getReel() then
 				wasReeling = false
+				reelEngine = "รอปลา"
 				catches += 1
-				lastCast = tick()
+				lastCast = S.quickRecast and 0 or tick()
+				if S.stopAt > 0 and catches >= S.stopAt and stopFishing then
+					stopFishing()
+					notify("ครบ " .. S.stopAt .. " รอบแล้ว หยุดฟาร์ม")
+					if S.hookStats then sendHook("ฟาร์มครบแล้ว", statsText()) end
+				end
+				if S.sellAt > 0 and catches - soldAtCatch >= S.sellAt then
+					soldAtCatch = catches
+					sellAll()
+				end
 			end
-			if reelGui() or shakeGui() then lastActivity = tick() end
-			if S.autoEquip and (S.autoCast or S.autoReel or S.autoShake) then equipRod() end
+			zoneStep()
+			if S.lockSpot and spotCF then
+				local r = getRoot()
+				if r and (r.CFrame.Position - spotCF.Position).Magnitude > 6 then r.CFrame = spotCF end
+			end
+			if reelGui() or shakeGui() or getReel() then lastActivity = tick() end
+			if S.autoEquip and (S.autoCast or S.autoReel or S.autoShake or S.instantReel) then equipRod() end
 			local rod = equippedRod()
 			if S.autoCast and rod then
 				if isFishing(rod) then
@@ -1741,8 +1925,8 @@ task.spawn(function()
 						lastActivity = tick()
 						if resetRod() then notify("เบ็ดค้าง รีเซ็ตแล้ว") end
 					end
-				elseif tick() - lastCast > S.castDelay then
-					castOnce()
+				elseif tick() - lastCast > (S.quickRecast and 0.2 or S.castDelay) then
+					if S.legitCast then legitCast() else castOnce() end
 				end
 			end
 			if S.autoSell and tick() - lastSell > S.sellMinutes * 60 and not reelGui() then
@@ -2003,25 +2187,86 @@ toggleRow(mp, "Anti AFK", "กันโดนเตะตอนยืนฟา�
 
 ------------------------------------------------------------ Fishing
 local fp = scrolls[2]
+section(fp, "Session")
+local fishStats = statRow(fp, {"Reels", "Perfect", "Per Hour"})
+local rodStats = statRow(fp, {"Reel Engine", "Rod", "Bait"})
+for _, l in pairs(rodStats) do l.TextSize = 13 end
+
 section(fp, "Auto Fishing")
 table.insert(fishSetters, toggleRow(fp, "Auto Equip Rod", "หยิบเบ็ดที่ใส่อยู่ให้เอง", false, value("autoEquip")))
-table.insert(fishSetters, toggleRow(fp, "Auto Cast", "ยิง Remote เหวี่ยงเบ็ดของเกมตรง ๆ", false, value("autoCast")))
+table.insert(fishSetters, toggleRow(fp, "Auto Cast", "เหวี่ยงเบ็ดเองต่อเนื่อง", false, value("autoCast")))
 table.insert(fishSetters, toggleRow(fp, "Auto Shake", "กดปุ่มเขย่าให้ทันที", false, value("autoShake")))
-table.insert(fishSetters, toggleRow(fp, "Auto Reel", "คุมแถบตามปลาตอนม้วนสาย", false, value("autoReel")))
-toggleRow(fp, "Snap Bar", "วาร์ปแถบไปทับปลาทุกเฟรม (โกง)", true, value("snapReel"))
+table.insert(fishSetters, toggleRow(fp, "Auto Reel (Perfect)", "ล็อกแถบในมินิเกมให้ตรงปลา", false, value("autoReel")))
+
+section(fp, "Reel")
+local setInstant = toggleRow(fp, "Instant Reel", "สั่งจบมินิเกมแบบชนะเลย (เสี่ยงกว่า)", false, flag("instantReel", "Instant Reel"))
+sliderRow(fp, fp, "Instant Delay", 0, 10, 1, "s", value("instantDelay"))
+toggleRow(fp, "GUI Snap Backup", "ใช้เมื่อเข้าถึงข้อมูลมินิเกมไม่ได้", true, value("snapReel"))
+
 section(fp, "Cast")
 toggleRow(fp, "Perfect Cast", "ส่งค่า perfect ทุกครั้ง", true, value("perfect"))
+toggleRow(fp, "Legit Cast", "กดค้างจริงแล้วปล่อยตอนหลอดเต็ม (มีอนิเมชัน)", false, value("legitCast"))
 sliderRow(fp, fp, "Cast Power", 1, 100, 100, "%", value("castPower"))
 sliderRow(fp, fp, "Recast Delay", 1, 10, 1, "s", value("castDelay"))
+toggleRow(fp, "Quick Recast", "เหวี่ยงต่อทันทีหลังจบรอบ", false, value("quickRecast"))
 toggleRow(fp, "Auto Unstuck", "รีเซ็ตเบ็ดถ้าไม่มีอะไรเกิดขึ้นนานเกิน", true, value("stuckReset"))
 sliderRow(fp, fp, "Unstuck After", 20, 180, 60, "s", value("stuckTime"))
+
+section(fp, "Shake")
+sliderRow(fp, fp, "Shake Interval", 10, 500, 50, " ms", value("shakeMs"))
+toggleRow(fp, "Shake By Click", "ยิงคลิกที่ปุ่มแทนการกด Enter", false, value("shakeClick"))
+
+section(fp, "Spot / Zone")
 toggleRow(fp, "Freeze While Fishing", "ล็อกตัวไม่ให้โดนคลื่น/คนดัน", false, value("freeze"))
-buttonRow(fp, "Cast Once", "เหวี่ยงหนึ่งครั้ง (ต้องถือเบ็ด)", function()
+toggleRow(fp, "Lock Fishing Spot", "ดึงกลับจุดเดิมถ้าหลุดออกไป", false, function(v)
+	S.lockSpot = v
+	local r = getRoot()
+	spotCF = v and r and r.CFrame or nil
+end)
+inputRow(fp, "Target Zone", "ชื่อโซน เช่น Isonade แล้วกด Enter", function(t)
+	S.zoneName = t
+	table.clear(visitedZones)
+end)
+toggleRow(fp, "Auto Go To Zone", "วาร์ปไปเมื่อโซนนั้นโผล่", false, function(v)
+	S.autoZone = v
+	table.clear(visitedZones)
+end)
+
+section(fp, "Limits")
+sliderRow(fp, fp, "Stop After (0 = ไม่หยุด)", 0, 500, 0, " รอบ", value("stopAt"))
+sliderRow(fp, fp, "Sell Every (0 = ปิด)", 0, 200, 0, " รอบ", value("sellAt"))
+
+section(fp, "Tools")
+buttonRow(fp, "Cast Once", "เหวี่ยงหนึ่งครั้ง", function()
 	if not equippedRod() then equipRod() task.wait(0.4) end
-	castOnce()
+	if S.legitCast then legitCast() else castOnce() end
 end)
 buttonRow(fp, "Reset Rod", "ยกเลิกสายที่ค้าง", function()
 	notify(resetRod() and "รีเซ็ตเบ็ดแล้ว" or "หา Remote Reset ไม่เจอ")
+end)
+buttonRow(fp, "Reset Session Stats", nil, function()
+	catches, soldAtCatch, sessionStart = 0, 0, tick()
+	basePerfect = playerStat("tracker_perfectcatches")
+end)
+
+stopFishing = function()
+	for _, set in ipairs(fishSetters) do set(false) end
+	setInstant(false)
+end
+
+basePerfect = playerStat("tracker_perfectcatches")
+task.spawn(function()
+	while alive do
+		task.wait(0.5)
+		local now = tonumber(playerStat("tracker_perfectcatches"))
+		basePerfect = tonumber(basePerfect) or now
+		fishStats.Reels.Text = tostring(catches)
+		fishStats.Perfect.Text = now and tostring(now - basePerfect) or "?"
+		fishStats["Per Hour"].Text = tostring(math.floor(catches / math.max(tick() - sessionStart, 60) * 3600))
+		rodStats["Reel Engine"].Text = reelEngine
+		rodStats.Rod.Text = tostring(playerStat("rod") or "-")
+		rodStats.Bait.Text = tostring(playerStat("bait") or "-")
+	end
 end)
 
 ------------------------------------------------------------ Shop
