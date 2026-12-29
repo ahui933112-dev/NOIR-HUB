@@ -1,5 +1,6 @@
 --[[
     NOIR HUB | Fisch (PlaceId 16732694052)
+    by NOIR | https://discord.gg/FZ6jSKGuY5
     กด RightControl หรือปุ่มลอยเพื่อเปิด/ปิด
 
     โลโก้: ใส่ไฟล์ noirhub_logo.png ไว้ในโฟลเดอร์ workspace ของตัวรัน
@@ -626,7 +627,8 @@ local top = new("Frame", {Parent = main, Size = UDim2.new(1, 0, 0, 62), Backgrou
 
 local logo = logoBox(top, 30)
 logo.Position = UDim2.fromOffset(42, 32)
-label(top, "NOIR HUB", 18, C.Text, Enum.Font.GothamBold, UDim2.fromOffset(70, 20), UDim2.fromOffset(160, 24))
+label(top, "NOIR HUB", 18, C.Text, Enum.Font.GothamBold, UDim2.fromOffset(70, 13), UDim2.fromOffset(160, 24))
+label(top, "by NOIR", 12, C.Sub, Enum.Font.GothamMedium, UDim2.fromOffset(70, 36), UDim2.fromOffset(160, 16))
 
 local function winButton(offset, iconName, hoverColor)
 	local b = new("TextButton", {
@@ -832,6 +834,11 @@ local function rowText(f, title, desc, rightPad)
 	end
 end
 
+local Config = {file = "noirhub_config.json", controls = {}, skip = {
+	["Full Auto Fish"] = true, ["Lock Fishing Spot"] = true, ["Noclip"] = true,
+	["Fly"] = true, ["Auto Totem"] = true, ["AFK Black Screen"] = true, ["Search"] = true,
+}}
+
 local function toggleRow(parent, title, desc, default, cb)
 	local f = cardBase(parent, desc and 62 or 48)
 	rowText(f, title, desc, 90)
@@ -868,6 +875,7 @@ local function toggleRow(parent, title, desc, default, cb)
 		end
 	end
 	set(default and true or false, true)
+	Config.controls[title] = {get = function() return state end, set = set}
 	f.MouseButton1Click:Connect(function()
 		ripple(f)
 		set(not state)
@@ -972,6 +980,7 @@ local function sliderRow(parent, scroll, title, min, max, default, suffix, cb)
 		end
 	end)
 	set(default, true)
+	Config.controls[title] = {get = function() return value end, set = set}
 	return set
 end
 
@@ -1011,6 +1020,10 @@ local function inputRow(parent, title, placeholder, cb)
 			task.spawn(cb, tb.Text)
 		end
 	end)
+	Config.controls[title] = {get = function() return tb.Text end, set = function(v)
+		tb.Text = v
+		if cb then task.spawn(cb, v) end
+	end}
 	return tb
 end
 
@@ -1074,7 +1087,7 @@ local S = {
 	fpsBoost = false,
 	instantReel = false, instantDelay = 1, legitCast = false, quickRecast = false,
 	shakeMs = 50, shakeClick = false, lockSpot = false, autoZone = false, zoneName = "",
-	stopAt = 0, sellAt = 0,
+	stopAt = 0, sellAt = 0, stopBase = 0, safeTp = true, oxygen = false, autoTotem = false, totemName = "", totemMinutes = 15, autoClaim = false,
 }
 
 local catches = 0
@@ -1352,6 +1365,7 @@ local function reelObjectStep()
 		if not ok then
 			reelEnded[r] = nil
 			S.instantReel = false
+			Config.controls["Instant Reel"].set(false, true)
 			notify("Instant Reel ใช้ไม่ได้กับเกมเวอร์ชันนี้")
 			warn("[NOIR HUB] EndMinigame", err)
 		end
@@ -1418,9 +1432,47 @@ local function removePlatform()
 	if platform then platform:Destroy() platform = nil end
 end
 
+-- Safe Teleport: เลือดลดหรือร่วงหลังวาร์ป ดึงกลับจุดก่อนวาร์ป
+function Config.guard(back, pad, dest)
+	Config.tpToken = (Config.tpToken or 0) + 1
+	local token, hum = Config.tpToken, getHum()
+	if not S.safeTp or not hum then return end
+	local best = hum.Health
+	task.spawn(function()
+		while alive and S.safeTp and token == Config.tpToken do
+			task.wait(0.1)
+			local root = getRoot()
+			if not root or getHum() ~= hum or hum.Health <= 0 then return end
+			best = math.max(best, hum.Health)
+			local hurt = best - hum.Health >= hum.MaxHealth * 0.2
+			if (root.Position - dest).Magnitude > 150 then
+				if root.AssemblyLinearVelocity.Y > -60 then return end
+				hurt = true -- ร่วงลงเหว
+			end
+			if hurt then
+				removePlatform()
+				root.AssemblyLinearVelocity = Vector3.new()
+				root.CFrame = back
+				if pad then
+					platform = new("Part", {
+						Parent = workspace, Name = "NoirPlatform", Anchored = true,
+						Size = Vector3.new(14, 1, 14), Transparency = 0.6,
+						Color = Color3.fromRGB(130, 100, 235), CFrame = pad,
+					})
+				end
+				if S.lockSpot then spotCF = back end
+				notify("จุดนั้นอันตราย ดึงกลับให้แล้ว")
+				return
+			end
+		end
+	end)
+end
+
 local function teleport(pos, name, noPlatform)
 	local root = getRoot()
 	if not root then notify("ยังไม่มีตัวละคร") return end
+	local back, pad = root.CFrame, platform and platform.CFrame
+	Config.tpToken = (Config.tpToken or 0) + 1 -- หยุดตัวเฝ้าของรอบก่อน
 	removePlatform()
 	task.spawn(function()
 		pcall(function() LP:RequestStreamAroundAsync(pos, 5) end)
@@ -1438,6 +1490,7 @@ local function teleport(pos, name, noPlatform)
 			})
 		end
 		notify("ย้ายไป " .. (name or "ตำแหน่ง") .. " แล้ว")
+		Config.guard(back, pad, pos)
 	end)
 end
 
@@ -1605,54 +1658,76 @@ end
 
 ------------------------------------------------------------ ESP
 local espFolder = new("Folder", {Parent = gui.Parent, Name = "NoirESP"})
-local espItems = {}
+local espItems = {players = {}, npc = {}, zones = {}}
+
+local function dropEsp(kind, key)
+	local e = espItems[kind][key]
+	if not e then return end
+	for _, o in ipairs(e.objs) do o:Destroy() end
+	espItems[kind][key] = nil
+end
 
 local function clearEsp(kind)
-	for _, o in ipairs(espItems[kind] or {}) do o:Destroy() end
-	espItems[kind] = {}
+	for key in pairs(espItems[kind]) do dropEsp(kind, key) end
 end
 
-local function tag(kind, adornee, text, color)
-	local b = new("BillboardGui", {
-		Parent = espFolder, Adornee = adornee, AlwaysOnTop = true,
-		Size = UDim2.fromOffset(220, 30), MaxDistance = 1e6,
-	})
-	local l = new("TextLabel", {
-		Parent = b, BackgroundTransparency = 1, Size = UDim2.fromScale(1, 1),
-		Font = Enum.Font.GothamBold, TextSize = 13, TextColor3 = color,
-		TextStrokeTransparency = 0.2, Text = text,
-	})
-	table.insert(espItems[kind], b)
-	return b, l
-end
-
-local function anchor(kind, pos)
-	local a = new("Attachment", {Parent = workspace.Terrain, Position = pos})
-	table.insert(espItems[kind], a)
-	return a
+-- สร้างครั้งเดียว รอบต่อไปแค่เปลี่ยนข้อความ
+local function upsertEsp(kind, key, text, color, make)
+	local e = espItems[kind][key]
+	if e then
+		for _, o in ipairs(e.objs) do
+			if not o.Parent then
+				dropEsp(kind, key)
+				e = nil
+				break
+			end
+		end
+	end
+	if not e then
+		local adornee, objs = make()
+		local b = new("BillboardGui", {
+			Parent = espFolder, Adornee = adornee, AlwaysOnTop = true,
+			Size = UDim2.fromOffset(220, 30), MaxDistance = 1e6,
+		})
+		local l = new("TextLabel", {
+			Parent = b, BackgroundTransparency = 1, Size = UDim2.fromScale(1, 1),
+			Font = Enum.Font.GothamBold, TextSize = 13, TextColor3 = color,
+			TextStrokeTransparency = 0.2, Text = text,
+		})
+		table.insert(objs, b)
+		e = {label = l, objs = objs}
+		espItems[kind][key] = e
+	end
+	e.label.Text = text
 end
 
 local function refreshEsp()
-	clearEsp("players") clearEsp("npc") clearEsp("zones")
 	local root = getRoot()
 	local function dist(p)
 		return root and math.floor((p - root.Position).Magnitude) or 0
 	end
+	local seen = {players = {}, npc = {}, zones = {}}
 	if S.espPlayers then
 		for _, plr in ipairs(Players:GetPlayers()) do
 			local c = plr ~= LP and plr.Character
 			local hrp = c and c:FindFirstChild("HumanoidRootPart")
 			if hrp then
-				local h = new("Highlight", {Parent = c, Adornee = c, FillTransparency = 0.7, FillColor = C.Accent2, OutlineColor = C.Accent})
-				table.insert(espItems.players, h)
-				tag("players", hrp, plr.DisplayName .. " [" .. dist(hrp.Position) .. "]", C.Accent)
+				seen.players[hrp] = true
+				upsertEsp("players", hrp, plr.DisplayName .. " [" .. dist(hrp.Position) .. "]", C.Accent, function()
+					local h = new("Highlight", {Parent = c, Adornee = c, FillTransparency = 0.7, FillColor = C.Accent2, OutlineColor = C.Accent})
+					return hrp, {h}
+				end)
 			end
 		end
 	end
 	if S.espNpc then
 		for _, n in ipairs(NPCS) do
 			local p = Vector3.new(n[2], n[3], n[4])
-			tag("npc", anchor("npc", p + Vector3.new(0, 3, 0)), n[1] .. " [" .. dist(p) .. "]", Color3.fromRGB(255, 210, 120))
+			seen.npc[n[1]] = true
+			upsertEsp("npc", n[1], n[1] .. " [" .. dist(p) .. "]", Color3.fromRGB(255, 210, 120), function()
+				local a = new("Attachment", {Parent = workspace.Terrain, Position = p + Vector3.new(0, 3, 0)})
+				return a, {a}
+			end)
 		end
 	end
 	if S.espZones then
@@ -1660,8 +1735,16 @@ local function refreshEsp()
 		z = z and z:FindFirstChild("fishing")
 		for _, part in ipairs(z and z:GetChildren() or {}) do
 			if part:IsA("BasePart") then
-				tag("zones", part, part.Name .. " [" .. dist(part.Position) .. "]", Color3.fromRGB(120, 230, 255))
+				seen.zones[part] = true
+				upsertEsp("zones", part, part.Name .. " [" .. dist(part.Position) .. "]", Color3.fromRGB(120, 230, 255), function()
+					return part, {}
+				end)
 			end
+		end
+	end
+	for kind, list in pairs(espItems) do
+		for key in pairs(list) do
+			if not seen[kind][key] then dropEsp(kind, key) end
 		end
 	end
 end
@@ -1803,6 +1886,21 @@ local function probeReport()
 	end)
 	table.insert(out, "--- REEL OBJECT ---")
 	table.insert(out, reelInfo)
+	table.insert(out, "--- OXYGEN / TOTEM / QUEST ---")
+	for _, d in ipairs(getChar() and getChar():GetDescendants() or {}) do
+		if d:IsA("LuaSourceContainer") then table.insert(out, "SCRIPT " .. d.Name) end
+	end
+	local bp = LP:FindFirstChildOfClass("Backpack")
+	for _, t in ipairs(bp and bp:GetChildren() or {}) do
+		if t.Name:lower():find("totem", 1, true) then table.insert(out, "TOTEM " .. t.Name) end
+	end
+	local count = 0
+	for _, d in ipairs(pg and pg:GetDescendants() or {}) do
+		if count < 150 and (d:IsA("GuiButton") or d:IsA("TextLabel")) and d:GetFullName():lower():find("quest", 1, true) then
+			count += 1
+			table.insert(out, "QUEST " .. d:GetFullName() .. (d:IsA("TextLabel") and (" = " .. d.Text) or ""))
+		end
+	end
 	local text = table.concat(out, "\n")
 	if writefile then pcall(writefile, "noirhub_probe.txt", text) end
 	if setclipboard then pcall(setclipboard, text) end
@@ -1901,7 +1999,7 @@ task.spawn(function()
 				reelEngine = "รอปลา"
 				catches += 1
 				lastCast = S.quickRecast and 0 or tick()
-				if S.stopAt > 0 and catches >= S.stopAt and stopFishing then
+				if S.stopAt > 0 and catches - S.stopBase >= S.stopAt and stopFishing then
 					stopFishing()
 					notify("ครบ " .. S.stopAt .. " รอบแล้ว หยุดฟาร์ม")
 					if S.hookStats then sendHook("ฟาร์มครบแล้ว", statsText()) end
@@ -1917,6 +2015,7 @@ task.spawn(function()
 				if r and (r.CFrame.Position - spotCF.Position).Magnitude > 6 then r.CFrame = spotCF end
 			end
 			if reelGui() or shakeGui() or getReel() then lastActivity = tick() end
+			if Config.totemBusy then return end
 			if S.autoEquip and (S.autoCast or S.autoReel or S.autoShake or S.instantReel) then equipRod() end
 			local rod = equippedRod()
 			if S.autoCast and rod then
@@ -1949,6 +2048,9 @@ end)
 
 local function cleanup()
 	alive = false
+	if Config.restoreOxygen then Config.restoreOxygen() end
+	if Config.shadows ~= nil then Lighting.GlobalShadows = Config.shadows end
+	if Config.fov then Camera.FieldOfView = Config.fov end
 	for k, v in pairs(S) do
 		if v == true then S[k] = false end
 	end
@@ -1974,6 +2076,8 @@ end
 ---------------------------------------------------------------------------
 -- หน้าต่าง ๆ
 ---------------------------------------------------------------------------
+-- ส่วนหน้าเมนูแยกขอบเขตเอง เพราะ Luau จำกัด local ได้ 200 ตัวต่อฟังก์ชัน
+;(function()
 local tabs = {
 	{"home", "Main"},
 	{"fish", "Fishing"},
@@ -2079,7 +2183,7 @@ local shade = new("Frame", {
 new("UIGradient", {Parent = shade, Transparency = ns(0, 0.35, 0.55, 0.85, 1, 1)})
 
 label(banner, "NOIR HUB", 22, Color3.fromRGB(242, 238, 255), Enum.Font.GothamBold, UDim2.fromOffset(16, 14), UDim2.new(1, -32, 0, 26), {ZIndex = 3})
-label(banner, "Fisch Edition", 14, Color3.fromRGB(218, 208, 252), Enum.Font.GothamMedium, UDim2.fromOffset(16, 40), UDim2.new(1, -32, 0, 18), {ZIndex = 3})
+label(banner, "Fisch Edition · by NOIR", 14, Color3.fromRGB(218, 208, 252), Enum.Font.GothamMedium, UDim2.fromOffset(16, 40), UDim2.new(1, -32, 0, 18), {ZIndex = 3})
 
 banner.MouseEnter:Connect(function()
 	tween(swirlScale, 0.6, {Scale = 1.12})
@@ -2185,6 +2289,108 @@ local setFull = toggleRow(mp, "Full Auto Fish", "ถือเบ็ด + เห�
 end)
 toggleRow(mp, "Anti AFK", "กันโดนเตะตอนยืนฟาร์ม", true, value("antiAfk"))
 
+------------------------------------------------------------ Extra: ออกซิเจน / โทเท็ม / เควส
+function Config.extras(page)
+	local off = {}
+	function Config.restoreOxygen()
+		for d in pairs(off) do
+			if d.Parent then d.Disabled = false end
+		end
+		table.clear(off)
+	end
+
+	local function oxygenStep()
+		local c = getChar()
+		for _, d in ipairs(c and c:GetDescendants() or {}) do
+			if d:IsA("LocalScript") and not d.Disabled and d.Name:lower():find("oxygen", 1, true) then
+				d.Disabled = true
+				off[d] = true
+			end
+		end
+	end
+
+	local function findTotem()
+		local want = S.totemName:lower()
+		if want == "" then return nil end
+		for _, holder_ in ipairs({getChar(), LP:FindFirstChildOfClass("Backpack")}) do
+			for _, t in ipairs(holder_:GetChildren()) do
+				local n = t.Name:lower()
+				if t:IsA("Tool") and n:find("totem", 1, true) and n:find(want, 1, true) then return t end
+			end
+		end
+	end
+
+	local function useTotem()
+		local hum = getHum()
+		if not hum or hum.Health <= 0 or reelGui() or shakeGui() then return false end
+		local totem = findTotem()
+		if not totem then
+			notify(S.totemName == "" and "ใส่ชื่อโทเท็มก่อน" or "ไม่เจอโทเท็มชื่อนี้ในกระเป๋า")
+			return true
+		end
+		Config.totemBusy = true
+		local ok, err = pcall(function()
+			local rod = equippedRod()
+			if rod and isFishing(rod) then resetRod() task.wait(0.5) end
+			hum:EquipTool(totem)
+			task.wait(0.6)
+			if totem.Parent == getChar() then totem:Activate() end
+			task.wait(1.5)
+			hum:UnequipTools()
+			equipRod()
+		end)
+		Config.totemBusy = false
+		if ok then notify("สั่งใช้โทเท็มแล้ว") else warn("[NOIR HUB] totem", err) end
+		return true
+	end
+
+	local function claimStep()
+		local pg = LP:FindFirstChild("PlayerGui")
+		for _, d in ipairs(pg and pg:GetDescendants() or {}) do
+			if d:IsA("GuiButton") and d.Visible and d.Name:lower():find("claim", 1, true)
+				and d:GetFullName():lower():find("quest", 1, true) then
+				fireGui(d)
+			end
+		end
+	end
+
+	section(page, "Extra")
+	toggleRow(page, "Infinite Oxygen", "ปิดสคริปต์ออกซิเจนฝั่งตัวละคร", false, function(v)
+		S.oxygen = v
+		if not v then Config.restoreOxygen() end
+	end)
+	local nextTotem = 0
+	inputRow(page, "Totem Name", "เช่น Sundial แล้วกด Enter", function(t)
+		S.totemName = t
+		nextTotem = 0
+	end)
+	sliderRow(page, page, "Totem Every", 1, 60, 15, " min", value("totemMinutes"))
+	toggleRow(page, "Auto Totem", "ใช้ทันทีที่เปิด แล้วใช้ซ้ำตามเวลา", false, function(v)
+		S.autoTotem = v
+		nextTotem = 0
+	end)
+	toggleRow(page, "Auto Claim Quest", "กดรับรางวัลเควสที่ปุ่มขึ้นแล้ว", false, value("autoClaim"))
+
+	task.spawn(function()
+		local nextClaim = 0
+		while alive do
+			task.wait(1)
+			local ok, err = pcall(function()
+				if S.oxygen then oxygenStep() end
+				if S.autoTotem and tick() >= nextTotem and useTotem() then
+					nextTotem = tick() + S.totemMinutes * 60
+				end
+				if S.autoClaim and tick() >= nextClaim then
+					nextClaim = tick() + 30
+					claimStep()
+				end
+			end)
+			if not ok then warn("[NOIR HUB]", err) end
+		end
+	end)
+end
+Config.extras(mp)
+
 ------------------------------------------------------------ Fishing
 local fp = scrolls[2]
 section(fp, "Session")
@@ -2194,7 +2400,10 @@ for _, l in pairs(rodStats) do l.TextSize = 13 end
 
 section(fp, "Auto Fishing")
 table.insert(fishSetters, toggleRow(fp, "Auto Equip Rod", "หยิบเบ็ดที่ใส่อยู่ให้เอง", false, value("autoEquip")))
-table.insert(fishSetters, toggleRow(fp, "Auto Cast", "เหวี่ยงเบ็ดเองต่อเนื่อง", false, value("autoCast")))
+table.insert(fishSetters, toggleRow(fp, "Auto Cast", "เหวี่ยงเบ็ดเองต่อเนื่อง", false, function(v)
+	if v and not S.autoCast then S.stopBase = catches end
+	S.autoCast = v
+end))
 table.insert(fishSetters, toggleRow(fp, "Auto Shake", "กดปุ่มเขย่าให้ทันที", false, value("autoShake")))
 table.insert(fishSetters, toggleRow(fp, "Auto Reel (Perfect)", "ล็อกแถบในมินิเกมให้ตรงปลา", false, value("autoReel")))
 
@@ -2246,12 +2455,14 @@ buttonRow(fp, "Reset Rod", "ยกเลิกสายที่ค้าง", f
 end)
 buttonRow(fp, "Reset Session Stats", nil, function()
 	catches, soldAtCatch, sessionStart = 0, 0, tick()
+	S.stopBase = 0
 	basePerfect = playerStat("tracker_perfectcatches")
 end)
 
 stopFishing = function()
 	for _, set in ipairs(fishSetters) do set(false) end
 	setInstant(false)
+	Config.controls["Full Auto Fish"].set(false, true)
 end
 
 basePerfect = playerStat("tracker_perfectcatches")
@@ -2288,6 +2499,7 @@ end
 ------------------------------------------------------------ Teleport
 local tp = scrolls[4]
 section(tp, "Teleport")
+toggleRow(tp, "Safe Teleport", "เลือดลดหรือร่วงหลังวาร์ป ดึงกลับจุดเดิม", true, value("safeTp"))
 toggleRow(tp, "Safe Platform", "สร้างพื้นรองกันร่วง/จมน้ำ", true, value("tpPlatform"))
 buttonRow(tp, "Remove Platform", nil, removePlatform)
 buttonRow(tp, "Save Position", nil, function()
@@ -2299,6 +2511,7 @@ buttonRow(tp, "Return To Saved", nil, function()
 	if r and savedCF then
 		removePlatform()
 		r.CFrame = savedCF
+		if S.lockSpot then spotCF = savedCF end
 	else
 		notify("ยังไม่ได้จำตำแหน่ง")
 	end
@@ -2310,12 +2523,16 @@ local function listButton(text, pos, noPlatform)
 	table.insert(searchRows, {row = row, key = text:lower()})
 	return row
 end
-inputRow(tp, "Search", "พิมพ์ชื่อสถานที่ แล้วกด Enter", function(t)
-	local q = t:lower()
-	for _, s in ipairs(searchRows) do
-		s.row.Visible = q == "" or s.key:find(q, 1, true) ~= nil
+do
+	local box_ = inputRow(tp, "Search", "พิมพ์ชื่อสถานที่", nil)
+	function Config.filter()
+		local q = box_.Text:lower()
+		for _, row in ipairs(searchRows) do
+			row.row.Visible = q == "" or row.key:find(q, 1, true) ~= nil
+		end
 	end
-end)
+	box_:GetPropertyChangedSignal("Text"):Connect(Config.filter)
+end
 
 local liveRows = {}
 buttonRow(tp, "Scan Event Zones", "โซนตกปลาที่โหลดอยู่ตอนนี้ (Isonade ฯลฯ)", function()
@@ -2356,13 +2573,18 @@ buttonRow(tp, "Refresh Players", nil, function()
 end)
 playerOrder = nextOrder()
 
-section(tp, "NPC")
-for _, n in ipairs(NPCS) do
-	listButton(n[1], Vector3.new(n[2], n[3], n[4]), true)
-end
-section(tp, "Locations (" .. #ZONES .. ")")
-for _, z in ipairs(ZONES) do
-	listButton(z[1], Vector3.new(z[2], z[3], z[4]))
+function Config.buildTeleport()
+	if Config.teleportBuilt then return end
+	Config.teleportBuilt = true
+	section(tp, "NPC")
+	for _, n in ipairs(NPCS) do
+		listButton(n[1], Vector3.new(n[2], n[3], n[4]), true)
+	end
+	section(tp, "Locations (" .. #ZONES .. ")")
+	for _, z in ipairs(ZONES) do
+		listButton(z[1], Vector3.new(z[2], z[3], z[4]))
+	end
+	if Config.filter then Config.filter() end
 end
 
 ------------------------------------------------------------ Player
@@ -2403,6 +2625,7 @@ end))
 
 section(pp, "Camera")
 local setFov = sliderRow(pp, pp, "Field of View", 50, 120, math.floor(Camera.FieldOfView + 0.5), "°", function(v)
+	Config.fov = Config.fov or Camera.FieldOfView
 	Camera.FieldOfView = v
 end)
 buttonRow(pp, "Reset Camera", "คืนค่ามุมมองเดิม", function()
@@ -2440,7 +2663,8 @@ section(perf, "Statistics")
 local statLabels = statRow(perf, {"FPS", "Ping", "Memory"})
 section(perf, "Graphics")
 toggleRow(perf, "Disable Shadows", "ปิดเงา เพิ่ม FPS", false, function(v)
-	Lighting.GlobalShadows = not v
+	if Config.shadows == nil then Config.shadows = Lighting.GlobalShadows end
+	if v then Lighting.GlobalShadows = false else Lighting.GlobalShadows = Config.shadows end
 	notify(v and "ปิดเงาแล้ว" or "เปิดเงาแล้ว")
 end)
 toggleRow(perf, "FPS Boost", "ปิดพาร์ติเคิล/เทรล/บีม", false, flag("fpsBoost", "FPS Boost", function(v)
@@ -2467,6 +2691,15 @@ sliderRow(st, st, "UI Scale", 60, 120, 100, "%", function(v)
 	userScale = v / 100
 	updateFit()
 end)
+section(st, "Credits")
+buttonRow(st, "NOIR HUB by NOIR", "กดเพื่อคัดลอกลิงก์ Discord", function()
+	local copy = setclipboard or toclipboard
+	if copy and pcall(copy, "https://discord.gg/FZ6jSKGuY5") then
+		notify("คัดลอกลิงก์ Discord แล้ว")
+	else
+		notify("discord.gg/FZ6jSKGuY5")
+	end
+end)
 section(st, "Other")
 buttonRow(st, "Keybind", "กด RightControl เพื่อเปิด/ปิด", function()
 	notify("Keybind: RightControl")
@@ -2482,6 +2715,9 @@ local current = 0
 local function selectTab(i)
 	if i == current then
 		return
+	end
+	if i == 4 then
+		Config.buildTeleport()
 	end
 	local nv = navs[i]
 	tween(highlight, 0.45, {Position = nv.pos})
@@ -2778,6 +3014,48 @@ task.spawn(function()
 	end
 end)
 
+function Config.start()
+	if readfile and isfile and isfile(Config.file) then
+		local ok, data = pcall(function()
+			return HttpService:JSONDecode(readfile(Config.file))
+		end)
+		if ok and type(data) == "table" then
+			for title, v in pairs(data) do
+				local c = Config.controls[title]
+				if c and not Config.skip[title] and type(v) == type(c.get()) and v ~= c.get() then
+					c.set(v)
+				end
+			end
+		else
+			notify("ไฟล์ค่าที่บันทึกเสีย ใช้ค่าเริ่มต้น")
+		end
+	end
+	if writefile then
+		task.spawn(function()
+			local last = {}
+			while alive do
+				task.wait(2)
+				if not alive then break end
+				local data, changed = {}, false
+				for title, c in pairs(Config.controls) do
+					if not Config.skip[title] then
+						data[title] = c.get()
+						if last[title] ~= data[title] then changed = true end
+					end
+				end
+				if changed then
+					local ok = pcall(function()
+						writefile(Config.file, HttpService:JSONEncode(data))
+					end)
+					if ok then last = data end
+				end
+			end
+		end)
+	end
+end
+Config.start()
+
 selectTab(1)
 setOpen(true)
 notify("NOIR HUB พร้อมใช้งาน")
+end)()
